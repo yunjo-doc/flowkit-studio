@@ -1,0 +1,16 @@
+.task
+.wails
+bin
+frontend/dist
+frontend/node_modules
+
+# Python
+python_engine/.venv
+__pycache__/
+*.pyc
+frontend/bindings
+
+# 설치 파일 빌드 산출물
+build/stage
+build/cache
+build/windows/nsis/MicrosoftEdgeWebview2Setup.exe

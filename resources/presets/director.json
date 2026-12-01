@@ -1,0 +1,35 @@
+{
+  "compositions": ["Extreme Wide Shot", "Wide Shot", "Full Shot", "Medium Shot", "Medium Close-Up", "Close-Up", "Extreme Close-Up", "Over-the-Shoulder", "Two Shot", "Low Angle", "High Angle", "Top Down"],
+  "camera_moves": ["Static", "Slow Dolly In", "Slow Dolly Out", "Slow Push In", "Slow Pull Out", "Pan Left", "Pan Right", "Tilt Up", "Tilt Down", "Tracking Shot", "Orbit", "Handheld", "Crane Up", "Crane Down", "Rack Focus"],
+  "lighting_by_time": {
+    "dawn": "soft blue pre-dawn light, gentle mist, low contrast",
+    "morning": "warm soft morning sunlight, long gentle shadows, fresh atmosphere",
+    "day": "bright natural daylight, clear even illumination",
+    "afternoon": "warm afternoon sun, golden highlights",
+    "sunset": "golden hour backlight, warm orange glow, long shadows",
+    "dusk": "blue hour ambience, cool tones with warm practical lights",
+    "evening": "warm interior practical lights, soft contrast",
+    "night": "low-key night lighting, cool moonlight with warm practical sources",
+    "late night": "dim low-key lighting, deep shadows, isolated pools of light",
+    "": "cinematic natural lighting, balanced exposure"
+  },
+  "time_aliases": {"새벽": "dawn", "아침": "morning", "오전": "morning", "낮": "day", "오후": "afternoon", "해질녘": "sunset", "석양": "sunset", "저녁": "evening", "밤": "night", "심야": "late night"},
+  "moods": [
+    {"keywords": ["눈물", "울", "슬프", "이별", "그리움"], "mood": "melancholic", "camera": "Slow Push In", "composition": "Close-Up", "style": "muted desaturated palette, shallow depth of field"},
+    {"keywords": ["웃", "미소", "기쁘", "행복", "환하"], "mood": "joyful", "camera": "Slow Dolly In", "composition": "Medium Close-Up", "style": "warm vibrant palette, soft bloom"},
+    {"keywords": ["놀라", "충격", "멈칫", "깜짝"], "mood": "surprise", "camera": "Rack Focus", "composition": "Close-Up", "style": "high contrast, crisp focus"},
+    {"keywords": ["달리", "뛰", "쫓", "도망", "추격"], "mood": "urgent", "camera": "Tracking Shot", "composition": "Medium Shot", "style": "dynamic motion, slight motion blur"},
+    {"keywords": ["걷", "걸어", "들어오", "나간", "나가", "향한"], "mood": "movement", "camera": "Tracking Shot", "composition": "Full Shot", "style": "steady cinematic movement"},
+    {"keywords": ["바라보", "응시", "쳐다", "올려다"], "mood": "contemplative", "camera": "Slow Push In", "composition": "Medium Close-Up", "style": "calm composition, soft focus background"},
+    {"keywords": ["긴장", "두려", "무섭", "어둠", "숨죽"], "mood": "tense", "camera": "Handheld", "composition": "Close-Up", "style": "low-key lighting, deep shadows, tense atmosphere"},
+    {"keywords": ["하늘", "풍경", "마을", "도시", "바다", "산"], "mood": "establishing", "camera": "Crane Down", "composition": "Extreme Wide Shot", "style": "epic scale, atmospheric perspective"}
+  ],
+  "styles": {
+    "cinematic": "cinematic film still, anamorphic look, natural color grading, 35mm film grain",
+    "anime": "high quality anime style, clean line art, cel shading, vibrant colors",
+    "documentary": "documentary realism, natural handheld feel, available light",
+    "drama": "korean drama aesthetic, soft romantic lighting, clean composition",
+    "illustration": "storybook illustration, painterly texture, soft palette"
+  },
+  "durations": [5, 10]
+}

@@ -1,0 +1,104 @@
+# FlowKit Studio AI
+
+Dreamina + Seedance 기반 AI 영상 자동 제작 데스크톱 앱 (Wails v3 + React + Python).
+대본 입력 → 스토리보드 → 이미지 생성 → 영상 생성 → 편집 및 MP4 출력.
+
+## 구조
+
+```
+FlowKit-Studio/
+├─ main.go / app.go          Wails 앱, 수명주기 서비스 (엔진 시작·종료)
+├─ python_manager.go         Python 엔진 실행·감시·자동 재시작, 127.0.0.1 임의 포트 + 세션 토큰
+├─ proxy.go                  /engine/* → Python 엔진 프록시 (토큰 주입), /native/* 엔진 상태·재시작
+├─ config.go                 python_engine 폴더·venv Python 탐색
+├─ frontend/                 React + TypeScript (12개 화면)
+│  └─ src/pages/             Dashboard, Projects, Script, Characters, Storyboard, PromptLab,
+│                            ImageStudio, VideoStudio, Export, Providers, Queue, Settings
+├─ python_engine/            FastAPI Workflow Engine
+│  ├─ main.py                엔진 진입점 (FLOWKIT_READY 신호, stdin 종료 감지)
+│  ├─ api/                   projects, scripts, characters, storyboard, prompts, tasks, providers, system
+│  ├─ core/                  orchestrator, task_queue(복구·재시도), events, exporter(FFmpeg)
+│  ├─ engines/               script, director, prompt, consistency
+│  ├─ providers/             base, mock, dreamina_cli, openai_compat, manager
+│  ├─ schemas/ storage/      요청 스키마, SQLite·파일 관리·자격 증명(keyring)
+│  └─ tests/                 smoke_test.py, recovery_test.py
+└─ resources/presets/        director.json (구도·카메라·조명·스타일 프리셋)
+```
+
+> 설계서는 `backend/` 폴더를 제안했지만 Wails v3는 Go `main` 패키지가 프로젝트 루트에 있어야
+> `frontend/dist`를 임베드할 수 있어 Go 파일을 루트에 두었습니다.
+
+## 사전 준비
+
+- Go 1.26+, Node.js 20+, Wails v3 CLI (`go install github.com/wailsapp/wails/v3/cmd/wails3@latest`)
+- Python 3.11+ , FFmpeg/FFprobe (PATH)
+
+```powershell
+cd python_engine
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+## 실행
+
+```powershell
+wails3 dev          # 개발 모드 (핫 리로드)
+wails3 build        # bin\FlowKitStudio.exe 생성
+```
+
+exe는 `bin\..\python_engine`을 자동으로 찾습니다. 다른 위치라면 `FLOWKIT_ENGINE_DIR`, `FLOWKIT_PYTHON`,
+`FLOWKIT_DATA_ROOT` 환경변수로 지정합니다.
+
+브라우저만으로 UI 개발:
+
+```powershell
+cd python_engine; .venv\Scripts\python main.py --port 8765 --token devtoken
+cd frontend; npx vite          # http://127.0.0.1:9245  (/engine 프록시가 토큰을 붙임)
+```
+
+## 설치 파일 만들기
+
+```powershell
+winget install NSIS.NSIS            # 최초 1회
+powershell -ExecutionPolicy Bypass -File build\package.ps1 -Version 0.1.0
+# → bin\FlowKitStudio-amd64-installer.exe
+```
+
+설치 파일에는 앱 + Python 엔진(임베디드 Python과 패키지 포함) + 연출 프리셋 + FFmpeg가 들어 있어
+설치할 PC에 Python·FFmpeg가 없어도 됩니다. 설치 위치는 `%LOCALAPPDATA%\Programs\FlowKit Studio AI`(관리자 권한 불필요)이며,
+제거해도 제작 데이터(`D:\FlowKitStudio`)와 저장된 API 키는 남습니다. 코드 서명은 하지 않으므로 처음 실행 시
+SmartScreen 경고가 뜰 수 있습니다. 동봉한 FFmpeg는 GPL 빌드이므로 외부 배포 시 라이선스(`tools\FFMPEG_LICENSE.txt`)를 확인하세요.
+
+## 데이터 저장 위치
+
+기본 `D:\FlowKitStudio` (D: 드라이브가 없으면 사용자 폴더). 환경 설정 화면에서 바꿀 수 있으며 재시작 후 적용됩니다.
+
+```
+D:\FlowKitStudio\
+  app\logs\engine.log   database\flowkit.db   backups\   cache\   temp\
+  projects\project_001\ project.json, script\, characters\references\,
+                         storyboard\scene_001\images|videos\, audio\, subtitles\, exports\, metadata\
+```
+
+DB에는 데이터 루트 기준 상대 경로만 저장합니다. 재생성 결과는 `shot_01_v2.png`처럼 버전으로 쌓이고,
+승인된 결과는 덮어쓰지 않습니다.
+
+## Provider (생성 엔진)
+
+| 종류 | 설명 |
+|---|---|
+| Mock | FFmpeg로 가짜 이미지·영상 생성. 계정 없이 전체 흐름 테스트 (기본값) |
+| Dreamina CLI | 설치한 CLI 저장소를 명령 템플릿으로 실행. **기본 템플릿은 설계서의 개념 예시이므로 실제 저장소의 명령·옵션에 맞게 수정해야 합니다.** 드라이런 기본 ON |
+| Google Gemini API | AI Studio API 키로 Nano Banana(이미지, 참조 이미지 최대 14장)·Gemini Omni Flash(영상 3~15초, 16:9/9:16) 호출. `POST /v1beta/interactions` (2026-11 문서 기준 — Imagen·Veo 3.1은 종료되어 미지원) |
+| OpenAI 호환 HTTP | `/v1/images/generations`, `/v1/videos/generations` 형식 서버 연결 (jimeng-api 계열 등). 필드명 검증 필요 |
+
+인증정보는 Windows 자격 증명 관리자에 저장되고 DB에는 참조 키만 남습니다.
+비공식 API·자동 로그인은 서비스 약관과 라이선스(GPL-3.0 등)를 확인한 뒤 사용하세요.
+
+## 테스트
+
+```powershell
+cd python_engine
+.venv\Scripts\python tests\smoke_test.py      # 대본→컷→프롬프트→이미지→영상→MP4 전체 흐름
+.venv\Scripts\python tests\recovery_test.py   # 처리 중 강제 종료 후 재시작 시 작업 복구
+```
