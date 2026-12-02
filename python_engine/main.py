@@ -65,6 +65,8 @@ async def lifespan(app: FastAPI):
 
     manager.seed_defaults()
     queue.register_local("export", run_export)
+    from core.youtube import run_upload
+    queue.register_local("youtube_upload", run_upload)
     worker = asyncio.create_task(queue.run())
     print("FLOWKIT_READY " + json.dumps({"port": STATE["port"], "data_root": str(config.paths().root)}), flush=True)
     logging.info("엔진 시작: 127.0.0.1:%s, 데이터 루트 %s", STATE["port"], config.paths().root)
@@ -86,7 +88,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    from api import characters, projects, prompts, providers, scripts, storyboard, system, tasks
+    from api import characters, projects, prompts, providers, scripts, storyboard, system, tasks, youtube
     from core.orchestrator import PipelineError
     from providers.base import ProviderError
 
@@ -116,7 +118,7 @@ def create_app() -> FastAPI:
         return JSONResponse({"detail": f"내부 오류: {type(e).__name__}: {e}"}, status_code=500)
 
     for r in (projects.router, projects.dash, scripts.router, characters.router, storyboard.router, prompts.router,
-              tasks.router, providers.router, system.router):
+              tasks.router, providers.router, system.router, youtube.router):
         app.include_router(r)
     return app
 

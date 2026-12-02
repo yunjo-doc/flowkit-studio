@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { YouTubeAccount } from "../components/YouTube";
 import { useApp, useLoad } from "../store";
 import { Busy, Field, fmtBytes, PageHead, Progress } from "../ui";
 
@@ -36,6 +37,8 @@ export default function Settings() {
             <Busy onClick={() => run(() => api.post<{ path: string }>("/maintenance/backup")).then((r) => r && toast(`백업: ${r.path}`))}>DB 지금 백업</Busy>
           </div>
         </section>
+
+        <YouTubeAccount />
 
         <section className="card col">
           <h3>생성 작업</h3>

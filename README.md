@@ -95,10 +95,30 @@ DB에는 데이터 루트 기준 상대 경로만 저장합니다. 재생성 결
 인증정보는 Windows 자격 증명 관리자에 저장되고 DB에는 참조 키만 남습니다.
 비공식 API·자동 로그인은 서비스 약관과 라이선스(GPL-3.0 등)를 확인한 뒤 사용하세요.
 
+## YouTube 업로드
+
+출력한 MP4를 YouTube Data API v3로 올립니다. 출력 화면에서 파일별로 올리거나, **출력이 끝나면 자동 업로드**를 켜 둘 수 있습니다.
+
+1. Google Cloud 콘솔에서 프로젝트를 만들고 **YouTube Data API v3**를 사용 설정합니다.
+2. OAuth 동의 화면을 만들고 본인 Google 계정을 테스트 사용자로 추가합니다.
+3. 사용자 인증 정보 → OAuth 클라이언트 ID → **데스크톱 앱**을 만든 뒤 클라이언트 ID와 보안 비밀을 환경 설정 → YouTube 업로드에 입력합니다.
+4. "YouTube 계정 연결"을 누르고 브라우저에서 로그인·허용합니다. 루프백 주소와 PKCE를 쓰는 데스크톱 OAuth 흐름입니다.
+
+- 클라이언트 정보와 갱신 토큰은 Windows 자격 증명 관리자에만 저장됩니다.
+- 업로드는 이어 올리기(resumable) 방식입니다. 네트워크 오류가 나거나 앱을 다시 시작해도 받은 위치부터 이어서 올립니다.
+- 같은 파일을 다시 올리려 하면 확인을 받습니다.
+- AI 생성 콘텐츠 표시(`containsSyntheticMedia`)는 기본으로 켜져 있습니다. 썸네일과 예약 공개도 설정할 수 있습니다.
+
+주의할 점:
+- Google 감사(audit)를 받지 않은 API 프로젝트로 올린 영상은 **비공개로 잠깁니다**. 공개로 올리려면 YouTube API 감사를 신청해야 합니다.
+- OAuth 동의 화면이 '테스트' 상태이면 7일마다 다시 연결해야 합니다.
+- 업로드는 프로젝트의 일일 API 할당량을 소모합니다.
+
 ## 테스트
 
 ```powershell
 cd python_engine
 .venv\Scripts\python tests\smoke_test.py      # 대본→컷→프롬프트→이미지→영상→MP4 전체 흐름
 .venv\Scripts\python tests\recovery_test.py   # 처리 중 강제 종료 후 재시작 시 작업 복구
+.venv\Scripts\python tests\youtube_test.py    # 가짜 Google 서버로 OAuth·이어 올리기·썸네일·오류 분류 검증
 ```

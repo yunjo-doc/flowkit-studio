@@ -168,3 +168,7 @@ def run_export(task: dict, gen: dict, progress) -> None:
                                 "created_at": now()}, ensure_ascii=False, indent=2), encoding="utf-8")
     db().update("generations", gen["id"], {"result_paths": [paths().rel(final)]})
     shutil.rmtree(work, ignore_errors=True)
+    yt = opts.get("youtube") or {}
+    if yt.get("enabled"):
+        from core.youtube import auto_upload_after_export
+        auto_upload_after_export(project["id"], final, yt, task["id"])

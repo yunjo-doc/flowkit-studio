@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { api, mediaUrl, Shot, Task } from "../api";
+import { api, ApiError, mediaUrl, Shot, Task } from "../api";
+import { openExternal, PRIVACY_LABEL, useYouTubeStatus, YouTubeMeta, YouTubeMetaForm } from "../components/YouTube";
 import { useApp, useLoad } from "../store";
-import { Badge, Busy, Empty, Field, fmtBytes, fmtTime, NeedProject, PageHead, Progress } from "../ui";
+import { Badge, Busy, Empty, Field, fmtBytes, fmtTime, Modal, NeedProject, PageHead, Progress } from "../ui";
+
+interface YtUpload {
+  task_id: string; status: string; progress: number; error: string | null; created_at: string;
+  path: string; title: string; privacy: string; video_url: string | null;
+}
 
 interface Timeline {
   clips: (Shot & { scene_number: number })[];
@@ -20,9 +26,31 @@ export default function ExportPage() {
   const [opts, setOpts] = useState<Record<string, any>>({});
   const [playing, setPlaying] = useState<string | null>(null);
   const audioRef = useRef<HTMLInputElement>(null);
+  const [yt] = useYouTubeStatus();
+  const [ytData] = useLoad(projectId ? () => api.get<{ uploads: YtUpload[]; defaults: YouTubeMeta }>(`/projects/${projectId}/youtube`) : null, [projectId]);
+  const [images] = useLoad(projectId ? () => api.get<any[]>(`/projects/${projectId}/assets?kind=image`) : null, [projectId], false);
+  const [ytMeta, setYtMeta] = useState<YouTubeMeta | null>(null);
+  const [autoUpload, setAutoUpload] = useState(false);
+  const [uploadFor, setUploadFor] = useState<string | null>(null);
 
   useEffect(() => { if (tl && !Object.keys(opts).length) setOpts({ ...tl.defaults }); }, [tl]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setYtMeta(null); setAutoUpload(false); }, [projectId]);
+  useEffect(() => { if (ytData && !ytMeta) setYtMeta({ ...ytData.defaults }); }, [ytData]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!projectId) return <NeedProject />;
+  const ytReady = !!yt?.connected;
+  const thumbs = (images || []).slice(0, 40).map((a) => ({ path: a.path as string, label: (a.path as string).split("/").slice(-3).join("/") }));
+  const uploadsOf = (path: string) => (ytData?.uploads || []).filter((u) => u.path === path);
+  const startUpload = async (path: string, force = false): Promise<boolean> => {
+    try {
+      const r = await api.post<{ duplicate: boolean }>(`/projects/${projectId}/youtube-upload`, { path, meta: ytMeta, force });
+      toast(r.duplicate ? "이미 업로드 중인 영상입니다" : "YouTube 업로드를 시작했습니다");
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && confirm(`${e.message}\n\n같은 영상을 한 번 더 올릴까요?`)) return startUpload(path, true);
+      if (!(e instanceof ApiError && e.status === 409)) toast(e instanceof Error ? e.message : String(e), "err");
+      return false;
+    }
+  };
   const set = (k: string, v: any) => setOpts({ ...opts, [k]: v });
   const running = tasks?.find((t) => ["queued", "submitted", "processing"].includes(t.status));
   const lastFailed = tasks?.[0]?.status === "failed" ? tasks[0] : null;
@@ -49,15 +77,28 @@ export default function ExportPage() {
           <h3>출력 이력</h3>
           {!exports?.length ? <Empty title="출력한 영상이 없습니다" /> : (
             <div className="list">
-              {exports.map((e) => (
-                <div key={e.id} className="list-row static">
-                  <div><b>{e.path.split("/").pop()}</b><small>{fmtTime(e.created_at)} · {fmtBytes(e.size)}</small></div>
-                  <div className="row gap">
-                    <button className="small" onClick={() => setPlaying(playing === e.path ? null : e.path)}>{playing === e.path ? "닫기" : "재생"}</button>
-                    <button className="small" onClick={() => run(() => api.post(`/open-path?path=${encodeURIComponent(e.path)}`))}>폴더 열기</button>
+              {exports.map((e) => {
+                const ups = uploadsOf(e.path);
+                const active = ups.find((u) => ["queued", "submitted", "processing"].includes(u.status));
+                const done = ups.filter((u) => u.status === "completed" && u.video_url);
+                const failed = !active && ups[0]?.status === "failed" ? ups[0] : null;
+                return (
+                  <div key={e.id} className="list-row static">
+                    <div>
+                      <b>{e.path.split("/").pop()}</b><small>{fmtTime(e.created_at)} · {fmtBytes(e.size)}</small>
+                      {active && <div className="row gap"><Badge status={active.status}>YouTube {Math.round(active.progress * 100)}%</Badge><Progress value={active.progress} /></div>}
+                      {done.map((u) => <small key={u.task_id}>▶ <a onClick={() => openExternal(u.video_url!)}>{u.video_url}</a> · {PRIVACY_LABEL[u.privacy] || u.privacy}</small>)}
+                      {failed && <small className="err-text">YouTube 업로드 실패: {failed.error}</small>}
+                    </div>
+                    <div className="row gap">
+                      <button className="small" onClick={() => setPlaying(playing === e.path ? null : e.path)}>{playing === e.path ? "닫기" : "재생"}</button>
+                      <button className="small" onClick={() => run(() => api.post(`/open-path?path=${encodeURIComponent(e.path)}`))}>폴더 열기</button>
+                      <button className="small" disabled={!!active} title={ytReady ? "" : "환경 설정에서 YouTube 계정을 먼저 연결하세요"}
+                        onClick={() => ytReady ? setUploadFor(e.path) : toast("환경 설정 → YouTube 업로드에서 계정을 먼저 연결하세요", "err")}>YouTube 업로드</button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
           {playing && <video className="player" src={mediaUrl(playing)} controls autoPlay />}
@@ -92,14 +133,36 @@ export default function ExportPage() {
             e.target.value = "";
           }} />
 
+          <h4>YouTube</h4>
+          {!ytReady ? (
+            <small className="muted">환경 설정 → YouTube 업로드에서 계정을 연결하면 출력 후 자동으로 올릴 수 있습니다.</small>
+          ) : (
+            <>
+              <label className="check"><input type="checkbox" checked={autoUpload} onChange={(e) => setAutoUpload(e.target.checked)} /> 출력이 끝나면 YouTube에 자동 업로드 ({yt?.channel?.title})</label>
+              {autoUpload && ytMeta && <YouTubeMetaForm value={ytMeta} onChange={setYtMeta} categories={yt?.categories} thumbnails={thumbs} />}
+            </>
+          )}
+
           {running && <div className="info-box"><b>출력 중</b> <Badge status={running.status} /><Progress value={running.progress} /></div>}
           {lastFailed && !running && <div className="error-box">최근 출력 실패: {lastFailed.error}</div>}
           <Busy className="primary big" disabled={!tl?.clips.length || !!running}
-            onClick={() => run(() => api.post(`/projects/${projectId}/export`, { options: { ...opts, approved_only: approvedOnly } }))
-              .then((r) => r && toast("출력 작업을 시작했습니다"))}>MP4 출력</Busy>
+            onClick={() => run(() => api.post(`/projects/${projectId}/export`, {
+              options: { ...opts, approved_only: approvedOnly, ...(ytReady && autoUpload && ytMeta ? { youtube: { enabled: true, meta: ytMeta } } : {}) },
+            })).then((r) => r && toast(autoUpload && ytReady ? "출력을 시작했습니다. 끝나면 YouTube에 자동으로 올립니다" : "출력 작업을 시작했습니다"))}>
+            {autoUpload && ytReady ? "MP4 출력 + YouTube 업로드" : "MP4 출력"}</Busy>
           <small className="muted">출력 설정은 프로젝트 metadata/export_settings.json 에 저장되어 같은 조건으로 재출력할 수 있습니다.</small>
         </section>
       </div>
+      {uploadFor && ytMeta && (
+        <Modal title={`YouTube 업로드 — ${uploadFor.split("/").pop()}`} width={620} onClose={() => setUploadFor(null)}
+          footer={<>
+            <button onClick={() => setUploadFor(null)}>취소</button>
+            <Busy className="primary" disabled={!ytMeta.title.trim()}
+              onClick={() => startUpload(uploadFor).then((ok) => ok && setUploadFor(null))}>업로드 ({yt?.channel?.title})</Busy>
+          </>}>
+          <YouTubeMetaForm value={ytMeta} onChange={setYtMeta} categories={yt?.categories} thumbnails={thumbs} />
+        </Modal>
+      )}
     </div>
   );
 }

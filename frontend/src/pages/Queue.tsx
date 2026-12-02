@@ -3,7 +3,7 @@ import { api, Task } from "../api";
 import { useApp, useLoad } from "../store";
 import { Badge, Empty, fmtTime, Modal, PageHead, Progress } from "../ui";
 
-const KIND: Record<string, string> = { image: "이미지", video: "영상", export: "출력" };
+const KIND: Record<string, string> = { image: "이미지", video: "영상", export: "출력", youtube_upload: "YouTube" };
 const ERR: Record<string, string> = { auth: "인증 오류", quota: "사용량 초과", network: "네트워크", service: "서비스 오류", invalid: "잘못된 요청",
   unsupported: "미지원", interrupted: "중단됨" };
 
@@ -41,7 +41,7 @@ export default function Queue() {
                 <tr key={t.id}>
                   <td>{KIND[t.kind] || t.kind}</td>
                   <td>
-                    {t.shot_id ? <a onClick={() => go("storyboard", { shotId: t.shot_id! })}>S{t.scene_number}-{t.shot_number}</a> : <span className="muted">{t.kind === "export" ? "프로젝트" : "캐릭터"}</span>}
+                    {t.shot_id ? <a onClick={() => go("storyboard", { shotId: t.shot_id! })}>S{t.scene_number}-{t.shot_number}</a> : <span className="muted">{t.kind === "export" || t.kind === "youtube_upload" ? "프로젝트" : "캐릭터"}</span>}
                     {!mine && <small className="muted"> · {t.project_name}</small>}
                   </td>
                   <td><small>{t.provider_kind}{t.model ? ` / ${t.model}` : ""}</small></td>
