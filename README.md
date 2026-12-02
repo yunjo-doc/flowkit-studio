@@ -90,6 +90,7 @@ DB에는 데이터 루트 기준 상대 경로만 저장합니다. 재생성 결
 | Mock | FFmpeg로 가짜 이미지·영상 생성. 계정 없이 전체 흐름 테스트 (기본값) |
 | Dreamina CLI | 설치한 CLI 저장소를 명령 템플릿으로 실행. **기본 템플릿은 설계서의 개념 예시이므로 실제 저장소의 명령·옵션에 맞게 수정해야 합니다.** 드라이런 기본 ON |
 | Google Gemini API | AI Studio API 키로 Nano Banana(이미지, 참조 이미지 최대 14장)·Gemini Omni Flash(영상 3~15초, 16:9/9:16) 호출. `POST /v1beta/interactions` (2026-11 문서 기준 — Imagen·Veo 3.1은 종료되어 미지원) |
+| OpenAI (ChatGPT) API | OpenAI API 키로 GPT Image(`gpt-image-2.6-sunburst` 기본, flare·2.5·2)를 호출해 이미지만 생성. 참조 이미지가 있으면 `/v1/images/edits`(최대 16장), 없으면 `/v1/images/generations`. 크기는 프로젝트 비율에 맞춰 계산(16의 배수, 최대 3840x2160). OpenAI 영상 API(Sora)는 2026-09-24 종료되어 영상은 미지원. 조직 인증이 필요할 수 있음 (2026-12 문서 기준) |
 | OpenAI 호환 HTTP | `/v1/images/generations`, `/v1/videos/generations` 형식 서버 연결 (jimeng-api 계열 등). 필드명 검증 필요 |
 
 인증정보는 Windows 자격 증명 관리자에 저장되고 DB에는 참조 키만 남습니다.
@@ -120,5 +121,6 @@ DB에는 데이터 루트 기준 상대 경로만 저장합니다. 재생성 결
 cd python_engine
 .venv\Scripts\python tests\smoke_test.py      # 대본→컷→프롬프트→이미지→영상→MP4 전체 흐름
 .venv\Scripts\python tests\recovery_test.py   # 처리 중 강제 종료 후 재시작 시 작업 복구
+.venv\Scripts\python tests\openai_provider_test.py  # 가짜 서버로 OpenAI 이미지 요청 형식·오류 분류 검증
 .venv\Scripts\python tests\youtube_test.py    # 가짜 Google 서버로 OAuth·이어 올리기·썸네일·오류 분류 검증
 ```

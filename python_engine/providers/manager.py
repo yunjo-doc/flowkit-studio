@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from config import paths
-from providers import dreamina_cli, gemini, mock, openai_compat
+from providers import dreamina_cli, gemini, mock, openai_compat, openai_images
 from providers.base import BaseProvider, ProviderError
 from storage import secrets
 from storage.database import db, new_id, now
@@ -14,6 +14,7 @@ REGISTRY = {
     "dreamina_cli": (dreamina_cli.DreaminaCliProvider, dreamina_cli.INFO),
     "openai_compat": (openai_compat.OpenAICompatProvider, openai_compat.INFO),
     "gemini": (gemini.GeminiProvider, gemini.INFO),
+    "openai": (openai_images.OpenAIImageProvider, openai_images.INFO),
 }
 
 _instances: dict[str, tuple[str, BaseProvider]] = {}
