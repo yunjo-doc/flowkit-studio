@@ -38,6 +38,9 @@ def create(body: ProviderIn):
         raise HTTPException(400, f"알 수 없는 Provider 종류: {body.kind}")
     pid = new_id("prov_")
     config = {**manager.default_config(body.kind), **body.config}
+    supported = manager.REGISTRY[body.kind][1].capabilities
+    caps = ",".join(c for c in (body.capabilities or "").split(",") if c in supported) or ",".join(supported)
+    body.capabilities = caps
     db().insert("providers", {"id": pid, "kind": body.kind, "name": body.name, "capabilities": body.capabilities,
                               "config": config, "enabled": body.enabled, "created_at": now(), "updated_at": now()})
     # 기본 엔진이 테스트용 Mock 이면 새로 추가한 실제 Provider 를 기본으로 지정한다

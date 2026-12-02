@@ -31,20 +31,25 @@ export default function Providers() {
   const { run, toast } = useApp();
   const [data, reload] = useLoad(() => api.get<{ providers: ProviderRow[]; defaults: Record<string, string>; secure_store: boolean }>("/providers"), []);
   const [types] = useLoad(() => api.get<ProviderType[]>("/providers/types"), [], false);
-  const [edit, setEdit] = useState<{ row?: ProviderRow; kind: string; name: string; caps: string; config: Record<string, any> } | null>(null);
+  const [edit, setEdit] = useState<{ row?: ProviderRow; kind: string; name: string; caps: string; config: Record<string, any>; key?: string } | null>(null);
   const [secret, setSecret] = useState<Record<string, string>>({});
   const [tests, setTests] = useState<Record<string, any>>({});
   const typeOf = (k: string) => types?.find((t) => t.kind === k);
 
   const save = () => run(async () => {
     if (!edit) return;
+    const key = (edit.key || "").trim();
+    const needsKey = !!typeOf(edit.kind)?.needs_secret;
     if (edit.row) {
       await api.patch(`/providers/${edit.row.id}`, { name: edit.name, capabilities: edit.caps, config: edit.config });
-      toast("저장했습니다");
+      if (key) await api.put(`/providers/${edit.row.id}/secret`, { value: key });
+      toast(key ? "설정과 API 키를 저장했습니다" : "저장했습니다");
     } else {
-      const r = await api.post<{ became_default?: string[] }>("/providers", { kind: edit.kind, name: edit.name, capabilities: edit.caps, config: edit.config });
+      const r = await api.post<{ id: string; became_default?: string[] }>("/providers", { kind: edit.kind, name: edit.name, capabilities: edit.caps, config: edit.config });
+      if (key) await api.put(`/providers/${r.id}/secret`, { value: key });
       const d = (r.became_default || []).map((c) => (c === "image" ? "이미지" : "영상"));
-      toast(d.length ? `추가했습니다 — 기본 ${d.join("·")} 엔진으로 지정됨. ${typeOf(edit.kind)?.needs_secret ? "카드에 API 키를 저장하세요." : ""}` : "추가했습니다");
+      const tail = needsKey && !key ? " 카드에서 API 키를 저장하세요." : key ? " API 키도 저장했습니다. '연결 테스트'로 확인하세요." : "";
+      toast((d.length ? `추가했습니다 — 기본 ${d.join("·")} 엔진으로 지정됨.` : "추가했습니다.") + tail);
     }
     setEdit(null); reload();
   });
@@ -87,7 +92,7 @@ export default function Providers() {
               <div className="counts small"><span>요청 <b>{p.usage.total}</b></span><span>완료 <b>{p.usage.completed}</b></span><span>실패 <b>{p.usage.failed}</b></span></div>
               {t?.needs_secret && (
                 <div className="row gap">
-                  <input type="password" placeholder={p.has_secret ? "인증정보 저장됨 (변경하려면 입력)" : "세션 ID / API 키"} value={secret[p.id] || ""}
+                  <input type="password" placeholder={p.has_secret ? "API 키 저장됨 (변경하려면 입력)" : "API 키를 입력하고 저장 →"} value={secret[p.id] || ""}
                     onChange={(e) => setSecret({ ...secret, [p.id]: e.target.value })} autoComplete="off" />
                   <button className="small" disabled={!secret[p.id]} onClick={() => run(() => api.put(`/providers/${p.id}/secret`, { value: secret[p.id] }), "자격 증명 저장소에 저장했습니다")
                     .then(() => { setSecret({ ...secret, [p.id]: "" }); reload(); })}>저장</button>
@@ -111,9 +116,17 @@ export default function Providers() {
           <p className="muted">{typeOf(edit.kind)!.description}</p>
           <div className="form-grid">
             <Field label="이름"><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+            {typeOf(edit.kind)!.needs_secret && (
+              <Field label={edit.kind === "dreamina_cli" ? "세션 ID" : "API 키"}
+                hint={edit.row?.has_secret ? "이미 저장됨 — 바꿀 때만 입력하세요. Windows 자격 증명 관리자에 저장됩니다" : "Windows 자격 증명 관리자에 저장됩니다"}>
+                <input type="password" autoComplete="off" className="mono"
+                  placeholder={edit.kind === "openai" ? "sk-…" : edit.kind === "gemini" ? "AIza…" : ""}
+                  value={edit.key || ""} onChange={(e) => setEdit({ ...edit, key: e.target.value })} />
+              </Field>
+            )}
             <Field label="지원 기능">
               <div className="row gap">
-                {["image", "video"].map((c) => (
+                {["image", "video"].filter((c) => typeOf(edit.kind)!.capabilities.includes(c)).map((c) => (
                   <label key={c} className="check"><input type="checkbox" checked={edit.caps.split(",").includes(c)}
                     onChange={(e) => { const s = new Set(edit.caps.split(",").filter(Boolean)); e.target.checked ? s.add(c) : s.delete(c); setEdit({ ...edit, caps: [...s].join(",") }); }} />
                     {c === "image" ? "이미지" : "영상"}</label>
