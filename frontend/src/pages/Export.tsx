@@ -6,7 +6,7 @@ import { Badge, Busy, Empty, Field, fmtBytes, fmtTime, Modal, NeedProject, PageH
 
 interface YtUpload {
   task_id: string; status: string; progress: number; error: string | null; created_at: string;
-  path: string; title: string; privacy: string; video_url: string | null;
+  path: string; title: string; privacy: string; video_url: string | null; channel_title?: string | null;
 }
 
 interface Timeline {
@@ -27,7 +27,7 @@ export default function ExportPage() {
   const [playing, setPlaying] = useState<string | null>(null);
   const audioRef = useRef<HTMLInputElement>(null);
   const [yt] = useYouTubeStatus();
-  const [ytData] = useLoad(projectId ? () => api.get<{ uploads: YtUpload[]; defaults: YouTubeMeta }>(`/projects/${projectId}/youtube`) : null, [projectId]);
+  const [ytData] = useLoad(projectId ? () => api.get<{ uploads: YtUpload[]; defaults: YouTubeMeta; auto: boolean }>(`/projects/${projectId}/youtube`) : null, [projectId]);
   const [images] = useLoad(projectId ? () => api.get<any[]>(`/projects/${projectId}/assets?kind=image`) : null, [projectId], false);
   const [ytMeta, setYtMeta] = useState<YouTubeMeta | null>(null);
   const [autoUpload, setAutoUpload] = useState(false);
@@ -35,7 +35,7 @@ export default function ExportPage() {
 
   useEffect(() => { if (tl && !Object.keys(opts).length) setOpts({ ...tl.defaults }); }, [tl]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setYtMeta(null); setAutoUpload(false); }, [projectId]);
-  useEffect(() => { if (ytData && !ytMeta) setYtMeta({ ...ytData.defaults }); }, [ytData]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ytData && !ytMeta) { setYtMeta({ ...ytData.defaults }); setAutoUpload(ytData.auto); } }, [ytData]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!projectId) return <NeedProject />;
   const ytReady = !!yt?.connected;
   const thumbs = (images || []).slice(0, 40).map((a) => ({ path: a.path as string, label: (a.path as string).split("/").slice(-3).join("/") }));
@@ -51,6 +51,8 @@ export default function ExportPage() {
       return false;
     }
   };
+  const chName = (id?: string | null) => (yt?.channels || []).find((c) => c.id === (id || yt?.default_channel))?.title || "";
+  const saveAuto = (enabled: boolean) => api.put(`/projects/${projectId}/youtube-auto`, { enabled, meta: ytMeta || {} });
   const set = (k: string, v: any) => setOpts({ ...opts, [k]: v });
   const running = tasks?.find((t) => ["queued", "submitted", "processing"].includes(t.status));
   const lastFailed = tasks?.[0]?.status === "failed" ? tasks[0] : null;
@@ -87,7 +89,7 @@ export default function ExportPage() {
                     <div>
                       <b>{e.path.split("/").pop()}</b><small>{fmtTime(e.created_at)} · {fmtBytes(e.size)}</small>
                       {active && <div className="row gap"><Badge status={active.status}>YouTube {Math.round(active.progress * 100)}%</Badge><Progress value={active.progress} /></div>}
-                      {done.map((u) => <small key={u.task_id}>▶ <a onClick={() => openExternal(u.video_url!)}>{u.video_url}</a> · {PRIVACY_LABEL[u.privacy] || u.privacy}</small>)}
+                      {done.map((u) => <small key={u.task_id}>▶ <a onClick={() => openExternal(u.video_url!)}>{u.video_url}</a> · {PRIVACY_LABEL[u.privacy] || u.privacy}{u.channel_title ? ` · ${u.channel_title}` : ""}</small>)}
                       {failed && <small className="err-text">YouTube 업로드 실패: {failed.error}</small>}
                     </div>
                     <div className="row gap">
@@ -135,20 +137,27 @@ export default function ExportPage() {
 
           <h4>YouTube</h4>
           {!ytReady ? (
-            <small className="muted">환경 설정 → YouTube 업로드에서 계정을 연결하면 출력 후 자동으로 올릴 수 있습니다.</small>
+            <small className="muted">환경 설정 → YouTube 업로드에서 채널을 연결하면 출력 후 자동으로 올릴 수 있습니다.</small>
           ) : (
             <>
-              <label className="check"><input type="checkbox" checked={autoUpload} onChange={(e) => setAutoUpload(e.target.checked)} /> 출력이 끝나면 YouTube에 자동 업로드 ({yt?.channel?.title})</label>
-              {autoUpload && ytMeta && <YouTubeMetaForm value={ytMeta} onChange={setYtMeta} categories={yt?.categories} thumbnails={thumbs} />}
+              <label className="check"><input type="checkbox" checked={autoUpload} onChange={(e) => {
+                const on = e.target.checked;
+                run(() => saveAuto(on), on ? "이 프로젝트는 출력이 끝나면 YouTube에 자동으로 올립니다" : "자동 업로드를 껐습니다").then((r) => r && setAutoUpload(on));
+              }} /> 출력이 끝나면 YouTube에 자동 업로드 → <b>{chName(ytMeta?.channel_id)}</b></label>
+              {autoUpload && ytMeta && <>
+                <YouTubeMetaForm value={ytMeta} onChange={setYtMeta} categories={yt?.categories} thumbnails={thumbs} channels={yt?.channels} defaultChannel={yt?.default_channel} />
+                <small className="muted">이 설정은 프로젝트에 저장되며 MP4 출력을 누를 때 함께 저장됩니다.</small>
+              </>}
             </>
           )}
 
           {running && <div className="info-box"><b>출력 중</b> <Badge status={running.status} /><Progress value={running.progress} /></div>}
           {lastFailed && !running && <div className="error-box">최근 출력 실패: {lastFailed.error}</div>}
           <Busy className="primary big" disabled={!tl?.clips.length || !!running}
-            onClick={() => run(() => api.post(`/projects/${projectId}/export`, {
-              options: { ...opts, approved_only: approvedOnly, ...(ytReady && autoUpload && ytMeta ? { youtube: { enabled: true, meta: ytMeta } } : {}) },
-            })).then((r) => r && toast(autoUpload && ytReady ? "출력을 시작했습니다. 끝나면 YouTube에 자동으로 올립니다" : "출력 작업을 시작했습니다"))}>
+            onClick={() => run(async () => {
+              if (ytReady && autoUpload) await saveAuto(true);   // 최신 제목·채널 등을 저장 → 출력 완료 시 엔진이 자동 업로드
+              return api.post(`/projects/${projectId}/export`, { options: { ...opts, approved_only: approvedOnly } });
+            }).then((r) => r && toast(autoUpload && ytReady ? "출력을 시작했습니다. 끝나면 YouTube에 자동으로 올립니다" : "출력 작업을 시작했습니다"))}>
             {autoUpload && ytReady ? "MP4 출력 + YouTube 업로드" : "MP4 출력"}</Busy>
           <small className="muted">출력 설정은 프로젝트 metadata/export_settings.json 에 저장되어 같은 조건으로 재출력할 수 있습니다.</small>
         </section>
@@ -158,9 +167,9 @@ export default function ExportPage() {
           footer={<>
             <button onClick={() => setUploadFor(null)}>취소</button>
             <Busy className="primary" disabled={!ytMeta.title.trim()}
-              onClick={() => startUpload(uploadFor).then((ok) => ok && setUploadFor(null))}>업로드 ({yt?.channel?.title})</Busy>
+              onClick={() => startUpload(uploadFor).then((ok) => ok && setUploadFor(null))}>업로드 → {chName(ytMeta.channel_id)}</Busy>
           </>}>
-          <YouTubeMetaForm value={ytMeta} onChange={setYtMeta} categories={yt?.categories} thumbnails={thumbs} />
+          <YouTubeMetaForm value={ytMeta} onChange={setYtMeta} categories={yt?.categories} thumbnails={thumbs} channels={yt?.channels} defaultChannel={yt?.default_channel} />
         </Modal>
       )}
     </div>

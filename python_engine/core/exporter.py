@@ -168,7 +168,8 @@ def run_export(task: dict, gen: dict, progress) -> None:
                                 "created_at": now()}, ensure_ascii=False, indent=2), encoding="utf-8")
     db().update("generations", gen["id"], {"result_paths": [paths().rel(final)]})
     shutil.rmtree(work, ignore_errors=True)
-    yt = opts.get("youtube") or {}
+    # 출력 요청에 YouTube 옵션이 없으면 프로젝트의 '출력 후 자동 업로드' 설정을 따른다
+    yt = opts.get("youtube") or db().get_setting(f"youtube_auto:{project['id']}") or {}
     if yt.get("enabled"):
         from core.youtube import auto_upload_after_export
         auto_upload_after_export(project["id"], final, yt, task["id"])

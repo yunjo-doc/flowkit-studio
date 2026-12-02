@@ -1,4 +1,4 @@
-"""YouTube 계정 연결·업로드 API."""
+"""YouTube 채널 연결·업로드 API."""
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
@@ -17,10 +17,27 @@ class ClientIn(BaseModel):
     client_secret: str
 
 
+class ClientJsonIn(BaseModel):
+    json_text: str
+
+
 class UploadIn(BaseModel):
     path: str
     meta: dict = Field(default_factory=dict)
     force: bool = False
+
+
+class AutoIn(BaseModel):
+    enabled: bool
+    meta: dict = Field(default_factory=dict)
+
+
+def _keyring_guard(fn):
+    try:
+        fn()
+    except RuntimeError as e:   # keyring 사용 불가
+        raise HTTPException(400, str(e)) from e
+    return youtube.status()
 
 
 @router.get("/youtube/status")
@@ -30,11 +47,12 @@ def status():
 
 @router.put("/youtube/client")
 def set_client(body: ClientIn):
-    try:
-        youtube.set_client(body.client_id, body.client_secret)
-    except RuntimeError as e:   # keyring 사용 불가
-        raise HTTPException(400, str(e)) from e
-    return youtube.status()
+    return _keyring_guard(lambda: youtube.set_client(body.client_id, body.client_secret))
+
+
+@router.put("/youtube/client-json")
+def set_client_json(body: ClientJsonIn):
+    return _keyring_guard(lambda: youtube.set_client_json(body.json_text))
 
 
 @router.post("/youtube/connect")
@@ -42,15 +60,21 @@ def connect():
     return youtube.start_auth()
 
 
-@router.post("/youtube/refresh-channel")
-def refresh_channel():
-    youtube.fetch_channel()
+@router.post("/youtube/channels/{channel_id}/default")
+def set_default(channel_id: str):
+    youtube.set_default_channel(channel_id)
     return youtube.status()
 
 
-@router.post("/youtube/disconnect")
-def disconnect():
-    youtube.disconnect()
+@router.post("/youtube/channels/{channel_id}/refresh")
+def refresh_channel(channel_id: str):
+    youtube.refresh_channel(channel_id)
+    return youtube.status()
+
+
+@router.delete("/youtube/channels/{channel_id}")
+def disconnect(channel_id: str):
+    youtube.disconnect(channel_id)
     return youtube.status()
 
 
@@ -76,8 +100,20 @@ def project_uploads(project_id: str):
     last = db().get_setting(f"youtube_meta:{project_id}") or {}
     defaults = {"title": p["name"], "description": p.get("description") or "", "tags": [], "privacy": "private",
                 "category_id": "22", "made_for_kids": False, "synthetic_media": True, "notify_subscribers": True,
-                "publish_at": None}
-    return {"uploads": youtube.uploads_for(project_id), "defaults": {**defaults, **last}}
+                "publish_at": None, "channel_id": None}
+    auto = db().get_setting(f"youtube_auto:{project_id}") or {"enabled": False}
+    return {"uploads": youtube.uploads_for(project_id), "defaults": {**defaults, **last, **(auto.get("meta") or {})},
+            "auto": bool(auto.get("enabled"))}
+
+
+@router.put("/projects/{project_id}/youtube-auto")
+def set_auto(project_id: str, body: AutoIn):
+    """프로젝트별 '출력 후 자동 업로드' 설정 저장 (다음 출력부터 적용)."""
+    get_or_404("projects", project_id, "프로젝트")
+    if body.enabled:
+        youtube.resolve_channel(body.meta.get("channel_id"))
+    db().set_setting(f"youtube_auto:{project_id}", {"enabled": body.enabled, "meta": body.meta})
+    return project_uploads(project_id)
 
 
 @router.post("/projects/{project_id}/youtube-upload")

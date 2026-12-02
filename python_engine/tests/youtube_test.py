@@ -30,7 +30,7 @@ secrets.available = lambda: True
 from core import orchestrator, youtube as yt  # noqa: E402
 from providers.base import ProviderError  # noqa: E402
 
-S: dict = {"sessions": {}, "fail_once": True, "auth_codes": {}, "quota": False, "thumb": 0, "meta": None}
+S: dict = {"sessions": {}, "fail_once": True, "auth_codes": {}, "quota": False, "thumb": 0, "meta": None, "used_tokens": []}
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -51,14 +51,17 @@ class Fake(BaseHTTPRequestHandler):
         return self.rfile.read(int(self.headers.get("Content-Length") or 0))
 
     def _authed(self) -> bool:
-        if self.headers.get("Authorization") != "Bearer acc-1":
+        tok = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        if tok not in ("acc-1", "acc-2"):
             self._send(401, {"error": {"message": "bad token"}})
             return False
+        S["used_tokens"].append(tok)
         return True
 
     def do_GET(self):
         if self.path.startswith("/yt/channels") and self._authed():
-            self._send(200, {"items": [{"id": "UC123", "snippet": {"title": "테스트 채널"}}]})
+            ch = {"acc-1": ("UC123", "테스트 채널"), "acc-2": ("UC456", "두번째 채널")}[S["used_tokens"][-1]]
+            self._send(200, {"items": [{"id": ch[0], "snippet": {"title": ch[1]}}]})
 
     def do_POST(self):
         body = self._body()
@@ -69,9 +72,13 @@ class Fake(BaseHTTPRequestHandler):
                 challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
                 assert S["auth_codes"].get(f["code"][0]) == challenge, "PKCE 불일치"
                 assert f["client_secret"][0] == "sec"
-                return self._send(200, {"access_token": "acc-1", "refresh_token": "ref-1", "expires_in": 3600})
-            assert f["refresh_token"][0] == "ref-1"
-            return self._send(200, {"access_token": "acc-1", "expires_in": 3600})
+                n = {"code-2": "1", "code-3": "2"}[f["code"][0]]
+                return self._send(200, {"access_token": f"acc-{n}", "refresh_token": f"ref-{n}", "expires_in": 3600,
+                                        "scope": " ".join(yt.SCOPES)})
+            n = f["refresh_token"][0].removeprefix("ref-")
+            if n == "dead":
+                return self._send(400, {"error": "invalid_grant", "error_description": "Token has been expired or revoked."})
+            return self._send(200, {"access_token": f"acc-{n}", "expires_in": 3600})
         if self.path == "/revoke":
             return self._send(200, {})
         if not self._authed():
@@ -142,42 +149,70 @@ def main() -> None:
     proj = create_project(ProjectIn(name="유튜브 테스트", description="설명입니다"))
     pid = proj["id"] if "id" in proj else proj["project"]["id"]
 
-    # 1) 클라이언트 등록 검증
+    # 0) 이전 버전(채널 1개) 연결 자동 이전
+    STORE[yt.REF_REFRESH] = "ref-1"
+    database.db().set_setting("youtube_channel", {"id": "UC123", "title": "테스트 채널"})
+    chs = yt.channels()
+    check(len(chs) == 1 and chs[0]["connected"] and STORE.get("youtube:refresh:UC123") == "ref-1"
+          and yt.REF_REFRESH not in STORE and yt.default_channel() == "UC123", "이전 버전 연결을 채널별 저장으로 이전")
+    yt.disconnect("UC123")
+    check(yt.channels() == [] and "youtube:refresh:UC123" not in STORE, "채널 연결 해제")
+
+    # 1) 클라이언트 등록: 직접 입력 / Google JSON 파일
     try:
         yt.set_client("not-a-client", "sec")
         check(False, "잘못된 클라이언트 ID 거부")
     except ProviderError:
         check(True, "잘못된 클라이언트 ID 거부")
-    yt.set_client("123-abc.apps.googleusercontent.com", "sec")
-    check(yt.status()["client_configured"] and not yt.status()["connected"], "클라이언트 저장, 아직 미연결")
+    try:
+        yt.set_client_json(json.dumps({"web": {"client_id": "x.apps.googleusercontent.com", "client_secret": "s"}}))
+        check(False, "웹 애플리케이션 유형 거부")
+    except ProviderError as e:
+        check("데스크톱 앱" in str(e), "웹 애플리케이션 유형 JSON 거부")
+    yt.set_client_json(json.dumps({"installed": {"client_id": "123-abc.apps.googleusercontent.com", "client_secret": "sec",
+                                                 "redirect_uris": ["http://localhost"]}}))
+    st = yt.status()
+    check(st["client_configured"] and not st["connected"] and STORE[yt.REF_CLIENT_SECRET] == "sec",
+          "Google client_secret JSON 으로 등록")
+
+    def wait_auth() -> None:
+        for _ in range(100):
+            if yt.status()["auth"]["status"] != "waiting":
+                break
+            threading.Event().wait(0.05)
+
+    def login(code: str) -> None:
+        a = yt.start_auth()
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(a["url"]).query)
+        S["auth_codes"][code] = q["code_challenge"][0]
+        with urllib.request.urlopen(f"{q['redirect_uri'][0]}/?state={q['state'][0]}&code={code}") as r:
+            r.read()
+        wait_auth()
 
     # 2) OAuth: 브라우저 대신 리디렉션 주소를 직접 호출
     a = yt.start_auth()
     q = urllib.parse.parse_qs(urllib.parse.urlparse(a["url"]).query)
     check(q["code_challenge_method"] == ["S256"] and q["access_type"] == ["offline"]
-          and "youtube.upload" in q["scope"][0], "인증 URL: PKCE·offline·업로드 범위")
-    S["auth_codes"]["code-1"] = q["code_challenge"][0]
+          and "select_account" in q["prompt"][0] and "youtube.upload" in q["scope"][0],
+          "인증 URL: PKCE·offline·계정 선택·업로드 범위")
     with urllib.request.urlopen(f"{q['redirect_uri'][0]}/?state=wrong&code=x") as r:
         r.read()
-    for _ in range(100):
-        if yt.status()["auth"]["status"] != "waiting":
-            break
-        threading.Event().wait(0.05)
+    wait_auth()
     check(yt.status()["auth"]["status"] == "error" and not yt.status()["connected"], "state 불일치 거부")
 
-    a = yt.start_auth()
-    q = urllib.parse.parse_qs(urllib.parse.urlparse(a["url"]).query)
-    S["auth_codes"]["code-2"] = q["code_challenge"][0]
-    with urllib.request.urlopen(f"{q['redirect_uri'][0]}/?state={q['state'][0]}&code=code-2") as r:
-        page = r.read().decode()
-    for _ in range(100):
-        if yt.status()["auth"]["status"] != "waiting":
-            break
-        threading.Event().wait(0.05)
+    login("code-2")
     st = yt.status()
-    check(st["connected"] and st["channel"]["title"] == "테스트 채널" and "연결 완료" in page,
-          f"OAuth 연결 + 채널 조회 ({st['auth']})")
-    check(STORE.get(yt.REF_REFRESH) == "ref-1", "갱신 토큰은 자격 증명 저장소에만 저장")
+    check(st["connected"] and st["channel"]["title"] == "테스트 채널" and st["default_channel"] == "UC123",
+          f"첫 채널 연결 → 기본 채널 ({st['auth']})")
+    login("code-3")
+    st = yt.status()
+    check(len(st["channels"]) == 2 and st["default_channel"] == "UC123" and st["auth"]["channel"]["title"] == "두번째 채널",
+          "두 번째 채널 추가 (기본 채널 유지)")
+    check(STORE.get("youtube:refresh:UC123") == "ref-1" and STORE.get("youtube:refresh:UC456") == "ref-2",
+          "채널별 갱신 토큰을 자격 증명 저장소에만 저장")
+    yt.set_default_channel("UC456")
+    check(yt.status()["channel"]["id"] == "UC456", "기본 채널 변경")
+    yt.set_default_channel("UC123")
 
     # 3) 업로드 (700KB, 256KB 조각, 두 번째 조각에서 503 한 번)
     video = tmp / "projects" / "final.mp4"
@@ -196,7 +231,9 @@ def main() -> None:
 
     gen = database.db().one("SELECT * FROM generations WHERE id=?", (task["generation_id"],))
     prog: list[float] = []
+    S["used_tokens"].clear()
     yt.run_upload(task, gen, prog.append)
+    check(set(S["used_tokens"]) == {"acc-1"}, "채널 미지정 → 기본 채널로 업로드")
     sess = S["sessions"]["s1"]
     check(sess["data"] == video.read_bytes(), "파일 전체가 순서대로 전송됨 (503 후 이어 올리기)")
     m = S["meta"]
@@ -231,6 +268,20 @@ def main() -> None:
     check(S["sessions"]["s9"]["data"] == video.read_bytes() and len(S["sessions"]) == before,
           "저장된 세션으로 이어 올리기 (새 세션 없음)")
 
+    # 5-1) 다른 채널 지정 업로드
+    r4 = yt.enqueue_upload(pid, rel, {"title": "두번째 채널로", "channel_id": "UC456"}, force=True)
+    g4 = database.db().one("SELECT * FROM generations WHERE id=?", (r4["task"]["generation_id"],))
+    S["used_tokens"].clear()
+    yt.run_upload(r4["task"], g4, lambda p: None)
+    ups = {u["task_id"]: u for u in yt.uploads_for(pid)}
+    check(set(S["used_tokens"]) == {"acc-2"} and ups[r4["task"]["id"]]["channel_title"] == "두번째 채널",
+          "채널 지정 업로드 → 해당 채널 토큰 사용, 목록에 채널 이름 표시")
+    try:
+        yt.enqueue_upload(pid, rel, {"title": "x", "channel_id": "UCnone"}, force=True)
+        check(False, "연결 안 된 채널 거부")
+    except ProviderError as e:
+        check(e.kind == "auth", "연결 안 된 채널 지정 거부")
+
     # 6) 할당량 초과 → quota (재시도 안 함)
     S["quota"] = True
     r3 = yt.enqueue_upload(pid, rel, {"title": "할당량"}, force=True)
@@ -241,9 +292,21 @@ def main() -> None:
     except ProviderError as e:
         check(e.kind == "quota" and not e.retryable, "할당량 초과는 quota 로 분류, 재시도 안 함")
 
-    # 7) 연결 해제
-    yt.disconnect()
-    check(not yt.status()["connected"] and yt.REF_REFRESH not in STORE, "연결 해제 시 토큰 삭제")
+    # 7) 갱신 토큰 만료(invalid_grant) → 해당 채널만 연결 끊김 표시
+    STORE["youtube:refresh:UC456"] = "ref-dead"
+    yt._token.clear()
+    try:
+        yt.access_token("UC456")
+        check(False, "만료 토큰")
+    except ProviderError as e:
+        chs = {c["id"]: c["connected"] for c in yt.channels()}
+        check(e.kind == "auth" and "두번째 채널" in str(e) and chs == {"UC123": True, "UC456": False},
+              "만료된 채널만 연결 끊김 처리")
+
+    # 8) 연결 해제
+    yt.disconnect("UC123")
+    yt.disconnect("UC456")
+    check(not yt.status()["connected"] and not any(k.startswith("youtube:refresh") for k in STORE), "모든 채널 연결 해제")
     try:
         yt.enqueue_upload(pid, rel, meta, force=True)
         check(False, "미연결 업로드 거부")
